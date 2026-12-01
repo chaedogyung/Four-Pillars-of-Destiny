@@ -245,6 +245,52 @@ export function ElementsAndRelationsSection({ data }: ElementsAndRelationsSectio
             </ul>
           </div>
         )}
+        {/* 하단 2: 정통 명리학 vs 현대 실전 vs 인터넷 속설 3자 비교 */}
+        {data.schoolComparison.length > 0 && (
+          <div className="mt-6 pt-5 border-t border-hanji-border">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3">
+              <div>
+                <h3 className="font-serif text-sm font-bold text-ink">
+                  상반된 학설 핵심 비교 — 정통 명리학 · 현대 실전 · 인터넷 속설
+                </h3>
+                <p className="mt-0.5 text-xs text-ink-muted">
+                  격국·용신·신강신약의 3대 관점 차이와 이 명조에서 가장 일관성 있는 결론을 대조했습니다.
+                </p>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-lg border border-hanji-border bg-hanji/40">
+              <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-hanji-border text-[11px] text-ink-muted">
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">핵심 쟁점</th>
+                    <th className="px-3 py-2.5 font-semibold">정통 명리학 (고전)</th>
+                    <th className="px-3 py-2.5 font-semibold">현대 실전 명리</th>
+                    <th className="px-3 py-2.5 font-semibold">인터넷 속설</th>
+                    <th className="px-3 py-2.5 font-semibold text-bronze-dark">일관성 결론</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-hanji-border/60">
+                  {data.schoolComparison.map((row, idx) => (
+                    <tr key={idx} className="align-top">
+                      <td className="px-3 py-3 font-serif font-bold text-ink whitespace-nowrap">
+                        {row.topic}
+                      </td>
+                      <td className="px-3 py-3 leading-relaxed text-ink/90">{row.classical}</td>
+                      <td className="px-3 py-3 leading-relaxed text-ink/90">{row.modern}</td>
+                      <td className="px-3 py-3 leading-relaxed text-ink-muted">
+                        {row.internetMyth}
+                      </td>
+                      <td className="px-3 py-3 leading-relaxed font-medium text-ink">
+                        {row.verdict}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 03. 형충회합 및 주요 신살 */}
@@ -291,7 +337,7 @@ export function ElementsAndRelationsSection({ data }: ElementsAndRelationsSectio
 
           <div>
             <h3 className="text-xs font-semibold text-ink-muted pb-2.5 border-b border-hanji-border/70">
-              천을·천월덕·복성귀인 · 도화·역마·화개 · 양인·백호·현침
+              천을·천월덕·복성귀인 · 도화·역마·화개 · 양인·백호·괴강·홍염·천문·귀문
             </h3>
             <ul className="divide-y divide-hanji-border/60">
               {data.sinsal.map((item, idx) => (
@@ -317,6 +363,79 @@ export function ElementsAndRelationsSection({ data }: ElementsAndRelationsSectio
                 </li>
               ))}
             </ul>
+          </div>
+        </div>
+        {/* 신살 팩트체크 (기둥별 실존 검증 · 인터넷 오정보 교정) */}
+        <div className="mt-6 pt-5 border-t border-hanji-border">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2.5">
+            <h3 className="font-serif text-sm font-bold text-ink">
+              신살 팩트체크 — 기둥별 실존 검증 및 인터넷 속설 교정
+            </h3>
+            <span className="text-xs font-semibold text-bronze-dark">
+              일주({data.sinsalFactCheck.dayPillarCheck.ilju}) 검증 완료
+            </span>
+          </div>
+
+          <div className="rounded-lg border border-hanji-border bg-hanji/50 p-3.5 sm:p-4 text-xs">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-medium text-ink">
+              <span>
+                일주 백호살:{' '}
+                <strong
+                  className={
+                    data.sinsalFactCheck.dayPillarCheck.isBaekho
+                      ? 'text-fire-fg'
+                      : 'text-ink-muted'
+                  }
+                >
+                  {data.sinsalFactCheck.dayPillarCheck.isBaekho ? '해당' : '비해당'}
+                </strong>
+              </span>
+              <span aria-hidden="true" className="text-ink-muted/50">·</span>
+              <span>
+                일주 괴강살:{' '}
+                <strong
+                  className={
+                    data.sinsalFactCheck.dayPillarCheck.isGoegang
+                      ? 'text-fire-fg'
+                      : 'text-ink-muted'
+                  }
+                >
+                  {data.sinsalFactCheck.dayPillarCheck.isGoegang ? '해당' : '비해당'}
+                </strong>
+              </span>
+              <span aria-hidden="true" className="text-ink-muted/50">·</span>
+              <span>
+                일주 홍염살:{' '}
+                <strong
+                  className={
+                    data.sinsalFactCheck.dayPillarCheck.isHongyeom
+                      ? 'text-bronze-dark'
+                      : 'text-ink-muted'
+                  }
+                >
+                  {data.sinsalFactCheck.dayPillarCheck.isHongyeom ? '해당' : '비해당'}
+                </strong>
+              </span>
+            </div>
+            <p className="mt-2 leading-relaxed text-ink/90">
+              {data.sinsalFactCheck.dayPillarCheck.factCheckNote}
+            </p>
+
+            {data.sinsalFactCheck.confirmedItems.length > 0 && (
+              <ul className="mt-3 divide-y divide-hanji-border/60 border-t border-hanji-border/70 pt-1">
+                {data.sinsalFactCheck.confirmedItems.map((item, idx) => (
+                  <li key={`${item.name}-${idx}`} className="py-2 last:pb-0">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="font-serif font-bold text-ink">{item.name}</span>
+                      <span className="font-mono text-[11px] font-semibold text-bronze-dark">
+                        확정 위치: {item.pillars.join(', ')}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 leading-relaxed text-ink-muted">{item.note}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       </section>

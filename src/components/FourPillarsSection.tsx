@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { BRANCHES, ELEMENTS, ELEMENT_STYLES } from '../lib/sajuData';
 import type { PillarOrder, PillarVisibility, SajuResult, SinsalScope } from '../types/saju';
 
@@ -25,6 +26,7 @@ export function FourPillarsSection({
   onChangePillarOrder,
 }: FourPillarsSectionProps) {
   const [visibility, setVisibility] = useState<PillarVisibility>(DEFAULT_VISIBILITY);
+  const [verificationOpen, setVerificationOpen] = useState(false);
 
   const dayP = data.pillars[1];
   const yearP = data.pillars[3];
@@ -173,6 +175,78 @@ export function FourPillarsSection({
           </div>
         )}
       </dl>
+
+      {/* 만세력 정확도 교차검증 (7항목 접이식 검증표) */}
+      <div className="border-b border-hanji-border py-3">
+        <button
+          type="button"
+          onClick={() => setVerificationOpen((v) => !v)}
+          aria-expanded={verificationOpen}
+          className="flex w-full items-center justify-between gap-3 text-left cursor-pointer group"
+        >
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-xs">
+            <span className="font-semibold text-ink">
+              만세력 정확도 교차검증 (7항목)
+            </span>
+            <span
+              className={`font-medium ${
+                data.accuracyVerification.sijinConsensus === '경계주의' ||
+                data.accuracyVerification.isKoreanDst
+                  ? 'text-fire-fg'
+                  : 'text-wood-fg'
+              }`}
+            >
+              {data.accuracyVerification.summaryText}
+            </span>
+          </div>
+          <span className="no-print inline-flex items-center gap-1 text-[11px] font-semibold text-ink-muted group-hover:text-ink whitespace-nowrap shrink-0">
+            {verificationOpen ? '검증표 접기' : '검증표 펼치기'}
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform ${
+                verificationOpen ? 'rotate-180' : ''
+              }`}
+              aria-hidden="true"
+            />
+          </span>
+        </button>
+
+        {verificationOpen && (
+          <div className="mt-3 overflow-x-auto rounded-lg border border-hanji-border bg-hanji/50">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-hanji-border text-[11px] text-ink-muted">
+                  <th className="px-3 py-2 font-semibold whitespace-nowrap">검증 항목</th>
+                  <th className="px-3 py-2 font-semibold">산출·대조 결과</th>
+                  <th className="px-3 py-2 font-semibold text-right whitespace-nowrap">판정</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-hanji-border/60">
+                {data.accuracyVerification.rows.map((row, idx) => (
+                  <tr key={idx}>
+                    <td className="px-3 py-2 font-semibold text-ink whitespace-nowrap">
+                      {row.label}
+                    </td>
+                    <td className="px-3 py-2 font-mono tabular-nums text-ink/90">
+                      {row.value}
+                    </td>
+                    <td
+                      className={`px-3 py-2 text-right font-semibold whitespace-nowrap ${
+                        row.status === 'ok'
+                          ? 'text-wood-fg'
+                          : row.status === 'warn'
+                            ? 'text-fire-fg'
+                            : 'text-ink-muted'
+                      }`}
+                    >
+                      {row.status === 'ok' ? '확인' : row.status === 'warn' ? '주의' : '참고'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
 
       {/* 원국 표시 항목 체크박스 토글 + 12신살 기준 전환 */}
       <div className="no-print mt-5 flex flex-wrap items-center justify-between gap-3">

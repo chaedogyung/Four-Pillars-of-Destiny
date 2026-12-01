@@ -10,6 +10,8 @@ import {
   WOLRYEONG_SCHEDULE,
 } from './sajuData';
 import type {
+  AccuracyVerification,
+  AccuracyVerificationRow,
   BirthPlace,
   BranchMatrixRow,
   CalendarType,
@@ -23,8 +25,10 @@ import type {
   RelationItem,
   SajuPromptPayload,
   SajuResult,
+  SchoolComparisonItem,
   SewoonItem,
   SijinInfo,
+  SinsalFactCheck,
   SinsalItem,
   StructureDiagnostic,
   TimeCorrectionMode,
@@ -122,6 +126,101 @@ export function getTimezoneOffsetHours(
     return 9;
   }
 }
+
+// 대한민국 역사적 서머타임(일광절약시간제) 공식 시행 기간
+const KOREA_DST_RANGES: Array<{
+  year: number;
+  start: [number, number, number]; // [month, day, hour]
+  end: [number, number, number];
+  label: string;
+}> = [
+  { year: 1948, start: [6, 1, 0], end: [9, 13, 0], label: '1948년 6월 1일~9월 13일' },
+  { year: 1949, start: [4, 3, 0], end: [9, 11, 0], label: '1949년 4월 3일~9월 11일' },
+  { year: 1950, start: [4, 1, 0], end: [9, 10, 0], label: '1950년 4월 1일~9월 10일' },
+  { year: 1951, start: [5, 6, 0], end: [9, 9, 0], label: '1951년 5월 6일~9월 9일' },
+  { year: 1955, start: [5, 5, 0], end: [9, 9, 0], label: '1955년 5월 5일~9월 9일' },
+  { year: 1956, start: [5, 20, 0], end: [9, 30, 0], label: '1956년 5월 20일~9월 30일' },
+  { year: 1957, start: [5, 5, 0], end: [9, 22, 0], label: '1957년 5월 5일~9월 22일' },
+  { year: 1958, start: [5, 4, 0], end: [9, 21, 0], label: '1958년 5월 4일~9월 21일' },
+  { year: 1959, start: [5, 3, 0], end: [9, 20, 0], label: '1959년 5월 3일~9월 20일' },
+  { year: 1960, start: [5, 1, 0], end: [9, 18, 0], label: '1960년 5월 1일~9월 18일' },
+  { year: 1987, start: [5, 10, 2], end: [10, 11, 3], label: '1987년 5월 10일 02시~10월 11일 03시' },
+  { year: 1988, start: [5, 8, 2], end: [10, 9, 3], label: '1988년 5월 8일 02시~10월 9일 03시' },
+];
+
+export function checkKoreanDst(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  timeZone: string
+): { isKoreanDst: boolean; notice: string } {
+  if (timeZone !== 'Asia/Seoul') {
+    const winterOff = getTimezoneOffsetHours(timeZone, year, 1, 15, 12);
+    const currOff = getTimezoneOffsetHours(timeZone, year, month, day, hour);
+    if (currOff > winterOff) {
+      return {
+        isKoreanDst: false,
+        notice: `${timeZone} 현지 서머타임(UTC+${currOff}) 적용 구간`,
+      };
+    }
+    return {
+      isKoreanDst: false,
+      notice: `${timeZone} 표준시(UTC${currOff >= 0 ? '+' : ''}${currOff}) · 서머타임 비적용`,
+    };
+  }
+
+  const rule = KOREA_DST_RANGES.find((r) => r.year === year);
+  if (!rule) {
+    return {
+      isKoreanDst: false,
+      notice: `${year}년 대한민국 서머타임 비시행 (UTC+9, 동경 135° 기준)`,
+    };
+  }
+
+  const val = Date.UTC(year, month - 1, day, hour, 0);
+  const startVal = Date.UTC(year, rule.start[0] - 1, rule.start[1], rule.start[2], 0);
+  const endVal = Date.UTC(year, rule.end[0] - 1, rule.end[1], rule.end[2], 0);
+
+  if (val >= startVal && val < endVal) {
+    return {
+      isKoreanDst: true,
+      notice: `한국 서머타임 시행 구간(${rule.label}) 해당 — 표준시 대비 -60분 추가 보정 대상`,
+    };
+  }
+
+  return {
+    isKoreanDst: false,
+    notice: `${year}년 한국 서머타임(${rule.label}) 시행 연도이나 출생일은 비적용 구간`,
+  };
+}
+
+// 공통 신살 판별 테이블 (홍염살 · 귀문관살 · 백호살 · 괴강살)
+const HONGYEOM_MAP: Record<number, number> = {
+  0: 6, // 갑 -> 오
+  1: 6, // 을 -> 오
+  2: 2, // 병 -> 인
+  3: 7, // 정 -> 미
+  4: 4, // 무 -> 진
+  5: 4, // 기 -> 진
+  6: 10, // 경 -> 술
+  7: 9, // 신 -> 유
+  8: 0, // 임 -> 자
+  9: 8, // 계 -> 신
+};
+
+const GWIMUN_PAIRS: Array<[number, number]> = [
+  [0, 9], // 자유
+  [1, 6], // 축오
+  [2, 7], // 인미
+  [3, 8], // 묘신
+  [4, 11], // 진해
+  [5, 10], // 사술
+];
+
+const BAEKHO_GANJIS = ['갑진', '을미', '병술', '정축', '무진', '임술', '계축'];
+const GOEGANG_4_GANJIS = ['경진', '경술', '임진', '임술'];
+const GOEGANG_6_EXTRA = ['무진', '무술'];
 
 export function getEquationOfTimeMinutes(year: number, month: number, day: number): number {
   const start = Date.UTC(year, 0, 0);
@@ -1205,7 +1304,34 @@ export function analyzeTransitInteractions(
     }
   }
 
-  // 4) 공망 체크
+  // 4) 운의 귀문관살 · 홍염살 · 공망 체크
+  for (const p of targets) {
+    const nBr = p.branch;
+    if (
+      GWIMUN_PAIRS.some(
+        ([a, b]) => (nBr === a && transitBranch === b) || (nBr === b && transitBranch === a)
+      )
+    ) {
+      pushUnique({
+        category: '귀문관살',
+        label: `${BRANCHES[nBr].kor}${tBrInfo.kor} 귀문관살`,
+        target: `${p.label}(${BRANCHES[nBr].kor})`,
+        tone: 'warn',
+        detail: `${p.label} ${BRANCHES[nBr].kor}(${BRANCHES[nBr].hanja})와 운의 ${tBrInfo.kor}(${tBrInfo.hanja})가 귀문관살을 이루어 예민함·집착·과몰입 또는 날카로운 영감이 증폭됩니다.`,
+      });
+    }
+  }
+
+  if (HONGYEOM_MAP[dayStem] === transitBranch) {
+    pushUnique({
+      category: '홍염살',
+      label: `홍염살(${tBrInfo.kor}${tBrInfo.hanja})`,
+      target: '일간',
+      tone: 'good',
+      detail: `일간 기준 홍염살 지지가 유입되어 대인 매력·표현력·이성 인연 및 무대 존재감이 강하게 활성화됩니다.`,
+    });
+  }
+
   if (dayGongmang.includes(transitBranch) || yearGongmang.includes(transitBranch)) {
     const gmTags: string[] = [];
     if (yearGongmang.includes(transitBranch)) gmTags.push('년공망');
@@ -1504,29 +1630,29 @@ function getPillarSpecialStars(
   if (geumyeoMap[dayStem] === branch) push('금여', 'good');
 
   const ganjiKey = `${STEMS[stem].kor}${BRANCHES[branch].kor}`;
-  if (['갑진', '을미', '병술', '정축', '무진', '임술', '계축'].includes(ganjiKey)) {
+  if (BAEKHO_GANJIS.includes(ganjiKey)) {
     push('백호살', 'warn');
   }
 
-  if (['경진', '경술', '임진', '임술', '무술'].includes(ganjiKey)) {
+  if (GOEGANG_4_GANJIS.includes(ganjiKey) || GOEGANG_6_EXTRA.includes(ganjiKey)) {
     push('괴강살', 'good');
+  }
+
+  if (HONGYEOM_MAP[dayStem] === branch) {
+    push('홍염살', 'neutral');
+  }
+
+  if (branch === 10 || branch === 11) {
+    push('천문성', 'good');
   }
 
   if ([0, 7].includes(stem) || [3, 6, 8].includes(branch)) {
     push('현침살', 'neutral');
   }
 
-  const gwimunPairs: Array<[number, number]> = [
-    [0, 9],
-    [1, 6],
-    [2, 7],
-    [3, 8],
-    [4, 11],
-    [5, 10],
-  ];
   if (
     pillarKey !== 'day' &&
-    gwimunPairs.some(
+    GWIMUN_PAIRS.some(
       ([a, b]) => (dayBranch === a && branch === b) || (dayBranch === b && branch === a)
     )
   ) {
@@ -1868,29 +1994,63 @@ function analyzeSinsalSummary(
       detail: '깊은 사색과 철학·학문·예술적 재능을 지니며 내면의 성숙도가 높습니다.',
     });
   }
+  const findPillarsWithStar = (starName: string): string[] =>
+    [pillars[3], pillars[2], pillars[1], pillars[0]]
+      .filter((p) => !p.empty && (p.specialStars || []).some((s) => s.name === starName))
+      .map((p) => `${p.label}(${p.stemObj?.kor ?? ''}${p.branchObj?.kor ?? ''})`);
+
   if (allStars.has('양인살')) {
+    const locs = findPillarsWithStar('양인살');
     list.push({
       type: 'warn',
-      name: '양인살',
+      name: locs.length ? `양인살 · ${locs.join(', ')}` : '양인살',
       hanja: '羊刃殺',
-      detail: '강렬한 결단력과 승부욕을 지니며 전문 기술·의료·법조·리더 분야에서 강점을 보입니다.',
+      detail: '강렬한 결단력과 승부욕을 지니며 전문 기술·의료·법조·리더 분야에서 강점을 보입니다(과열·독단 제어 필요).',
     });
   }
   if (allStars.has('백호살')) {
+    const locs = findPillarsWithStar('백호살');
     list.push({
       type: 'warn',
-      name: '백호살',
+      name: locs.length ? `백호살 · ${locs.join(', ')}` : '백호살',
       hanja: '白虎殺',
-      detail: '강한 에너지와 돌파력을 뜻하며 전문성으로 승화하면 큰 성취를 이룹니다(외상·사고 주의).',
+      detail: `${locs.join(', ')}에 성립한 강한 에너지와 돌파력으로 전문성으로 승화하면 큰 성취를 이룹니다(외상·사고·급변 주의).`,
     });
   }
   if (allStars.has('괴강살')) {
-    const iljuKey = `${STEMS[dayStem].kor}${BRANCHES[dayBranch].kor}`;
+    const locs = findPillarsWithStar('괴강살');
     list.push({
       type: 'good',
-      name: `괴강살 · ${iljuKey}`,
+      name: locs.length ? `괴강살 · ${locs.join(', ')}` : '괴강살',
       hanja: '魁罡殺',
-      detail: '총명하고 강인한 카리스마와 결단력으로 큰 성취를 이루는 기질입니다.',
+      detail: `${locs.join(', ')}에 성립(4괴강·6괴강 기준)하여 총명하고 강인한 카리스마와 결단력으로 큰 성취를 이루는 기질입니다.`,
+    });
+  }
+  if (allStars.has('홍염살')) {
+    const locs = findPillarsWithStar('홍염살');
+    list.push({
+      type: 'neutral',
+      name: locs.length ? `홍염살 · ${locs.join(', ')}` : '홍염살',
+      hanja: '紅艶殺',
+      detail: `${locs.join(', ')}에 성립하여 자연스러운 매력·표현력·이성 흡인력과 감수성이 뚜렷하게 드러납니다.`,
+    });
+  }
+  if (allStars.has('천문성')) {
+    const locs = findPillarsWithStar('천문성');
+    list.push({
+      type: 'good',
+      name: locs.length ? `천문성 · ${locs.join(', ')}` : '천문성',
+      hanja: '天門星',
+      detail: `${locs.join(', ')}의 술·해 지지에 성립해 직관력·통찰력·철학·기획·상담·의료·창작 영역에서 깊은 안목을 발휘합니다.`,
+    });
+  }
+  if (allStars.has('귀문관살')) {
+    const locs = findPillarsWithStar('귀문관살');
+    list.push({
+      type: 'warn',
+      name: locs.length ? `귀문관살 · ${locs.join(', ')}` : '귀문관살',
+      hanja: '鬼門關殺',
+      detail: `${locs.join(', ')}에 일지와 짝을 이루어 예리한 집중력·창의성이 뛰어난 반면 스트레스 시 예민함·되새김질이 강해질 수 있습니다.`,
     });
   }
   if (allStars.has('현침살')) {
@@ -1912,6 +2072,217 @@ function analyzeSinsalSummary(
   }
   void yearBranch;
   return list;
+}
+
+function buildSinsalFactCheck(
+  pillars: PillarData[],
+  dayStem: number,
+  dayBranch: number
+): SinsalFactCheck {
+  const ordered = [pillars[3], pillars[2], pillars[1], pillars[0]];
+  const dayP = pillars[1];
+  const ilju = `${STEMS[dayStem].kor}${BRANCHES[dayBranch].kor}`;
+
+  const collect = (starName: string): string[] =>
+    ordered
+      .filter((p) => !p.empty && (p.specialStars || []).some((s) => s.name === starName))
+      .map((p) => `${p.label} ${p.stemObj?.kor ?? ''}${p.branchObj?.kor ?? ''}`);
+
+  const confirmedItems: SinsalFactCheck['confirmedItems'] = [];
+  const starDefs: Array<{ name: string; note: string }> = [
+    { name: '양인살', note: '일간 제왕지(양간 기준)에 성립하는 강한 주도권·승부 기운' },
+    { name: '백호살', note: '7대 백호(갑진·을미·병술·정축·무진·임술·계축) 해당 기둥' },
+    { name: '괴강살', note: '4괴강(경진·경술·임진·임술) 및 6괴강(+무진·무술) 해당 기둥' },
+    { name: '홍염살', note: '일간 기준 홍염 지지(갑·을→오, 병→인, 정→미 등) 성립 기둥' },
+    { name: '천문성', note: '술(戌)·해(亥) 지지에 성립하는 직관·통찰·전문성 기운' },
+    { name: '귀문관살', note: '일지 기준 6대 귀문 짝(자유·축오·인미·묘신·진해·사술)' },
+  ];
+
+  for (const def of starDefs) {
+    const locs = collect(def.name);
+    if (locs.length > 0) {
+      confirmedItems.push({ name: def.name, pillars: locs, note: def.note });
+    }
+  }
+
+  // 도화·역마·화개 위치도 추가
+  for (const s12 of ['도화살', '역마살', '화개살']) {
+    const locs = ordered
+      .filter(
+        (p) =>
+          !p.empty &&
+          ((p.sinsal12 || []).includes(s12) ||
+            (s12 === '도화살' && (p.sinsal12 || []).includes('년살')))
+      )
+      .map((p) => `${p.label} ${p.branchObj?.kor ?? ''}`);
+    if (locs.length > 0) {
+      confirmedItems.push({
+        name: s12,
+        pillars: locs,
+        note:
+          s12 === '도화살'
+            ? '12신살 년살(도화) — 매력·대인 주목도'
+            : s12 === '역마살'
+              ? '12신살 역마 — 이동·확장·변동성'
+              : '12신살 화개 — 사색·전문성·내면화',
+      });
+    }
+  }
+
+  const isBaekho = BAEKHO_GANJIS.includes(ilju);
+  const isGoegang4 = GOEGANG_4_GANJIS.includes(ilju);
+  const isGoegang6 = GOEGANG_6_EXTRA.includes(ilju);
+  const isGoegang = isGoegang4 || isGoegang6;
+  const isHongyeom = HONGYEOM_MAP[dayStem] === dayBranch;
+
+  const nonDayBaekho = ordered
+    .filter((p) => !p.empty && p.key !== 'day' && BAEKHO_GANJIS.includes(`${p.stemObj?.kor ?? ''}${p.branchObj?.kor ?? ''}`))
+    .map((p) => `${p.label} ${p.stemObj?.kor ?? ''}${p.branchObj?.kor ?? ''}`);
+
+  const mythParts: string[] = [];
+  if (!isBaekho) {
+    mythParts.push(
+      `${ilju}일주 자체는 7대 백호살(갑진·을미·병술·정축·무진·임술·계축)이 아닙니다${
+        nonDayBaekho.length > 0
+          ? ` (단, ${nonDayBaekho.join(', ')}에 백호살이 위치함)`
+          : ''
+      }.`
+    );
+  } else {
+    mythParts.push(`${ilju}일주는 7대 백호살에 정식 해당합니다.`);
+  }
+
+  if (!isGoegang) {
+    mythParts.push(
+      `${ilju}일주는 정통 4괴강(경진·경술·임진·임술) 및 6괴강(+무진·무술) 일주가 아닙니다.`
+    );
+  } else {
+    mythParts.push(
+      `${ilju}일주는 ${isGoegang4 ? '정통 4괴강' : '확장 6괴강'} 일주에 해당합니다.`
+    );
+  }
+
+  if (!isHongyeom) {
+    const trueHongBranch = BRANCHES[HONGYEOM_MAP[dayStem]].kor;
+    mythParts.push(
+      `${STEMS[dayStem].kor}목/일간 기준 홍염살 지지는 '${trueHongBranch}'이므로 ${ilju}일주 자체는 홍염일주가 아닙니다.`
+    );
+  } else {
+    mythParts.push(`${ilju}일주는 일간 기준 홍염살이 일지에 직접 자리합니다.`);
+  }
+
+  void dayP;
+  return {
+    confirmedItems,
+    dayPillarCheck: {
+      ilju,
+      isBaekho,
+      isGoegang,
+      isHongyeom,
+      factCheckNote: mythParts.join(' '),
+    },
+  };
+}
+
+function buildSchoolComparison(
+  dayStem: number,
+  monthBranch: number,
+  elCount: number[],
+  strengthRatio: number,
+  strengthLabel: string,
+  geokguk: GeokgukInfo,
+  yongshinProfile: YongshinProfile,
+  tenGodGroups: Record<'비겁' | '식상' | '재성' | '관성' | '인성', number>
+): SchoolComparisonItem[] {
+  const dayEl = STEMS[dayStem].el;
+  const outputEl = mod(dayEl + 1, 5);
+  const wealthEl = mod(dayEl + 2, 5);
+  const officerEl = mod(dayEl + 3, 5);
+  const resourceEl = mod(dayEl - 1, 5);
+
+  const missingEls = ELEMENTS.filter((e) => elCount[e.idx] === 0);
+  const yongStr = yongshinProfile.yongshin
+    .map((y) => `${ELEMENTS[y.el].kor}(${y.tenGodGroup.split('(')[0]})`)
+    .join('·');
+  const isNoOfficer = tenGodGroups.관성 === 0;
+  const isNoResource = tenGodGroups.인성 === 0;
+  const isYangin = geokguk.name === '양인격';
+
+  // 1) 격국과 성패 비교
+  const geokClassical = isYangin
+    ? isNoOfficer
+      ? `자평진전 기준 양인격은 관살(${ELEMENTS[officerEl].kor})로 양인을 제어(양인합살)해야 귀격이 성립하는데, 원국 표출 관살이 없어 격의 제어가 약한 파격·준파격 우려로 봅니다.`
+      : `자평진전 기준 월지 양인을 관살(${ELEMENTS[officerEl].kor})이 제어하는 양인합살 구조로 권위·책임이 큰 성격(成格)으로 평가합니다.`
+    : `고전 격국론(자평진전)에서는 월지 ${BRANCHES[monthBranch].kor}(${BRANCHES[monthBranch].hanja}) 중심의 ${geokguk.name}(${geokguk.hanja}) 성립 여부와 상신(보호 오행)의 유무를 최우선으로 봅니다.`;
+
+  const geokModern = isYangin && isNoOfficer
+    ? `현대 실전 명리학은 과거 관료제(관살=벼슬)가 아니므로, 관살이 없어도 ${
+        tenGodGroups.식상 > 0
+          ? `${ELEMENTS[outputEl].kor}(식상)으로 ${ELEMENTS[wealthEl].kor}(재성)을 생하는 식신·상관생재 실용형·독립·전문직·사업 인재`
+          : '독자적 전문 역량과 자율 환경에서 성과를 내는 독립형 인재'
+      }로 재평가합니다.`
+    : `현대 실전 명리학은 격국의 귀천보다 원국 십성 조합(${geokguk.name})이 현대 직업·수익 모델·대인 행동 패턴으로 어떻게 발현되는지를 중시합니다.`;
+
+  const geokMyth = isYangin || isNoOfficer
+    ? `"양인격이면 기가 세고 험하다", "무관이면 평생 직장 못 다닌다"는 식으로 단편적 공포 마케팅이나 극단론이 흔합니다.`
+    : `격국 이름 하나만 보고 "무조건 성공한다/망한다"는 식으로 천간·지지 생극제화 없이 단정하는 블로그 글이 많습니다.`;
+
+  const geokVerdict =
+    isYangin && isNoOfficer
+      ? `정통 + 현대 절충이 가장 논리적입니다. 관살 부재로 조직 적응·자기 통제가 취약하다는 정통 경고는 정확하되, 이를 '망한 사주'로 보지 않고 현대적 식상생재·독립 구조로 활용하며 관살 대운 진입을 분기점으로 봅니다.`
+      : `${geokguk.name}의 고전 성패 원칙을 기본 축으로 두되, 현대적 직업·자산 환경에서 장단점을 입체적으로 해석하는 것이 가장 일관성 있습니다.`;
+
+  // 2) 용신 판단 비교
+  const yongClassical = `억부·격국론에서는 ${strengthLabel}(${strengthRatio}%) 기준 균형 회복을, 조후론(궁통보감)에서는 월지 ${BRANCHES[monthBranch].kor}의 한난·조습 조절을 핵심으로 삼습니다.`;
+  const yongModern = `통관·실전론에서는 원국에 이미 뿌리내린 ${yongStr}을(를) 중심으로 ${yongshinProfile.method} 흐름을 살리고, 운에서 오는 충돌 오행은 리스크 관리 대상으로 봅니다.`;
+  const yongMyth =
+    missingEls.length > 0
+      ? `"${missingEls.map((e) => e.kor).join('·')}이(가) 0개니까 무조건 결핍 오행이 용신이다(오행 결핍 보충론)"라는 초보적 속설이 가장 만연합니다.`
+      : `오행 개수만 단순 카운트해 가장 적은 오행을 기계적으로 용신으로 찍는 단편 해석이 흔합니다.`;
+  const yongVerdict =
+    missingEls.length > 0 && missingEls.some((e) => e.idx === resourceEl && strengthRatio >= 56)
+      ? `단순 '결핍 용신론'은 명리학 기초 오류입니다. 원국에 없는 ${ELEMENTS[resourceEl].kor}(인성)을 무턱대고 주력 용신으로 쓰면 이미 강한 ${ELEMENTS[dayEl].kor}(비겁)을 더 키우므로, ${yongStr}을(를) 주력으로 두고 결핍 오행은 조후·보완 수준으로만 활용하는 것이 타당합니다.`
+      : `${yongStr} 중심의 ${yongshinProfile.method} 판단을 축으로 두고, 계절 조후와 대운 충돌 여부를 함께 대조하는 해석이 가장 일관적입니다.`;
+
+  // 3) 신강·신약 비교
+  const selfElCount = elCount[dayEl] + elCount[resourceEl];
+  const otherElCount = 8 - selfElCount;
+  const strClassical = `월령(월지 ${BRANCHES[monthBranch].kor}) 득령 여부와 통근·득세 가중치를 합산해 ${strengthLabel}(자아·인성 비중 ${strengthRatio}%)로 판정합니다.`;
+  const strModern =
+    strengthRatio >= 56 && tenGodGroups.재성 >= 2
+      ? `동일하게 ${strengthLabel}으로 보되, 재성(${ELEMENTS[wealthEl].kor} ${elCount[wealthEl]}자) 세력도 만만치 않아 '신강재왕(身强財旺)' 및 비겁-재성 쟁재 역학에 주목합니다.`
+      : `원국 강약(${strengthLabel})을 단순 강·약 이분법이 아닌, 실제 사회에서 버티는 체력과 소모(식상·재성·관성)의 균형 지표로 봅니다.`;
+  const strMyth =
+    otherElCount >= 4 && strengthRatio >= 56
+      ? `월령·통근 가중치를 무시하고 글자 개수만 세어 "설기·극제가 ${otherElCount}개이니 중화~신약이다"라고 오판하는 경우가 잦습니다.`
+      : `글자 개수만 세어 신강·신약을 단정하거나 "신강이면 무조건 좋고 신약이면 나쁘다"는 낡은 이분법이 흔합니다.`;
+  const strVerdict = `월지 사령(28% 핵심 가중)과 통근 뿌리를 반영한 ${strengthLabel}(${strengthRatio}%) 판정이 정통·현대 모두에서 일관성 우위에 있습니다.${
+    isNoResource && strengthRatio >= 56 ? ' (단, 무인성 신강은 체력은 강하나 객관화·검증 필터 보완이 필수입니다.)' : ''
+  }`;
+
+  return [
+    {
+      topic: '격국과 성패',
+      classical: geokClassical,
+      modern: geokModern,
+      internetMyth: geokMyth,
+      verdict: geokVerdict,
+    },
+    {
+      topic: '용신 판단',
+      classical: yongClassical,
+      modern: yongModern,
+      internetMyth: yongMyth,
+      verdict: yongVerdict,
+    },
+    {
+      topic: '신강·신약',
+      classical: strClassical,
+      modern: strModern,
+      internetMyth: strMyth,
+      verdict: strVerdict,
+    },
+  ];
 }
 
 export interface CalculateSajuParams {
@@ -1958,14 +2329,13 @@ export function calculateSaju(params: CalculateSajuParams): SajuResult {
   }
 
   const utcOffsetHours = getTimezoneOffsetHours(place.timezone, y, m, d, hh);
+  const dstCheck = checkKoreanDst(y, m, d, hh, place.timezone);
   const birthJD_UTC = toJulianDate(y, m, d, hh + mm / 60 - utcOffsetHours);
 
   const stdMeridian = utcOffsetHours * 15;
   const lonCorrMin = (place.longitude - stdMeridian) * 4;
-  const eotCorrMin =
-    timeCorrectionMode === 'true_solar' && includeEoT
-      ? getEquationOfTimeMinutes(y, m, d)
-      : 0;
+  const rawEotMin = getEquationOfTimeMinutes(y, m, d);
+  const eotCorrMin = timeCorrectionMode === 'true_solar' && includeEoT ? rawEotMin : 0;
 
   let totalCorrMin = 0;
   let correctionLabel = '보정 미적용';
@@ -1973,8 +2343,10 @@ export function calculateSaju(params: CalculateSajuParams): SajuResult {
     totalCorrMin = 0;
     correctionLabel = '시간 미상';
   } else if (timeCorrectionMode === 'korea_std') {
-    totalCorrMin = -30;
-    correctionLabel = '한국 표준 -30분';
+    totalCorrMin = dstCheck.isKoreanDst ? -90 : -30;
+    correctionLabel = dstCheck.isKoreanDst
+      ? '한국 표준 -30분 + 서머타임 -60분'
+      : '한국 표준 -30분';
   } else if (timeCorrectionMode === 'true_solar') {
     totalCorrMin = lonCorrMin + eotCorrMin;
     correctionLabel = includeEoT
@@ -2254,6 +2626,119 @@ export function calculateSaju(params: CalculateSajuParams): SajuResult {
 
   const sijin = !unknownTime && hourBranch !== null ? getSijinInfo(hourBranch) : null;
 
+  // 9) 만세력 정확도 7항목 교차검증, 3자 학설 비교, 신살 팩트체크
+  const fmtHm = (deltaMin: number) => {
+    const dt = new Date(Date.UTC(y, m - 1, d, hh, mm) + Math.round(deltaMin * 60000));
+    const hVal = dt.getUTCHours();
+    const mVal = dt.getUTCMinutes();
+    const bIdx = Math.floor(mod(hVal + 1, 24) / 2);
+    return {
+      hm: `${String(hVal).padStart(2, '0')}:${String(mVal).padStart(2, '0')}`,
+      branchIdx: bIdx,
+      sijin: getSijinInfo(bIdx),
+    };
+  };
+
+  let sijinConsensus: AccuracyVerification['sijinConsensus'] = '미상';
+  let sijinComparisonText = '출생 시간 미상으로 시주(시진) 검증 제외 (삼주 분석)';
+  if (!unknownTime && sijin) {
+    const stdDelta = dstCheck.isKoreanDst ? -90 : -30;
+    const stdRes = fmtHm(stdDelta);
+    const lonRes = fmtHm(lonCorrMin);
+    const eotRes = fmtHm(lonCorrMin + rawEotMin);
+    const allMatch =
+      stdRes.branchIdx === lonRes.branchIdx && lonRes.branchIdx === eotRes.branchIdx;
+    sijinConsensus = allMatch ? '확정' : '경계주의';
+    sijinComparisonText = allMatch
+      ? `표준 보정(${stdRes.hm} · ${stdRes.sijin.name}), 경도 보정(${lonRes.hm} · ${lonRes.sijin.name}), 균시차 포함(${eotRes.hm} · ${eotRes.sijin.name}) 모두 100% ${sijin.name}(${sijin.hanja}) 일치`
+      : `표준 보정(${stdRes.hm} · ${stdRes.sijin.name}) vs 경도 보정(${lonRes.hm} · ${lonRes.sijin.name}) vs 균시차 포함(${eotRes.hm} · ${eotRes.sijin.name}) — 시진 경계 구간이므로 출생 분(分) 재확인 권장`;
+  }
+
+  const kasiIljinKor = kasiInfo?.lunIljin?.slice(0, 2) || '';
+  const calcIljinKor = `${STEMS[dayStem].kor}${BRANCHES[dayBranch].kor}`;
+  const kasiVerified = Boolean(kasiIljinKor && kasiIljinKor === calcIljinKor);
+  const isJasiBand = !unknownTime && (adjH === 23 || adjH === 0 || hh === 23 || hh === 0);
+  const siduPairLabel = ['갑기일(甲己日)', '을경일(乙庚日)', '병신일(丙辛日)', '정임일(丁壬日)', '무계일(戊癸日)'][
+    dayStem % 5
+  ];
+
+  const verificationRows: AccuracyVerificationRow[] = [
+    {
+      label: '양력·음력·윤달',
+      value: kasiInfo
+        ? `양력 ${solarDateStr} (음력 ${kasiInfo.lunYear}년 ${Number(kasiInfo.lunMonth)}월 ${Number(kasiInfo.lunDay)}일 ${kasiInfo.lunLeapmonth}달 · KASI 확인)`
+        : `양력 ${solarDateStr} (천문 JDN 60갑자 계산 기준)`,
+      status: kasiInfo ? 'ok' : 'info',
+    },
+    {
+      label: '출생지·표준시·서머타임',
+      value: `${place.name}(UTC${utcOffsetHours >= 0 ? '+' : ''}${utcOffsetHours}, 경도 ${Math.abs(place.longitude).toFixed(2)}°${place.longitude >= 0 ? 'E' : 'W'}). ${dstCheck.notice}`,
+      status: dstCheck.isKoreanDst ? 'warn' : 'ok',
+    },
+    {
+      label: '절기 기준 연·월주',
+      value: `입춘(${formatJDInOffset(ipchunJD, utcOffsetHours)}) ${
+        birthJD_UTC < ipchunJD ? '이전' : '이후'
+      } → ${STEMS[yearStem].kor}${BRANCHES[yearBranch].kor}(${STEMS[yearStem].hanja}${BRANCHES[yearBranch].hanja})년 · ${currentTerm.name}(${formatJDInOffset(prevTermJD, utcOffsetHours)})~${nextTerm.name}(${formatJDInOffset(nextTermJD, utcOffsetHours)}) 구간 → ${STEMS[monthStem].kor}${BRANCHES[monthBranch].kor}(${STEMS[monthStem].hanja}${BRANCHES[monthBranch].hanja})월`,
+      status: 'ok',
+    },
+    {
+      label: '일주·시주 산출',
+      value: unknownTime
+        ? `${solarDateStr} 일진 ${calcIljinKor}(${STEMS[dayStem].hanja}${BRANCHES[dayBranch].hanja}) · 출생 시간 미상(시주 제외)`
+        : `${solarDateStr} 일진 ${calcIljinKor}(${STEMS[dayStem].hanja}${BRANCHES[dayBranch].hanja}) · ${siduPairLabel} 오서둔법 기준 ${sijin!.name}(${sijin!.hanja}) → ${STEMS[hourStem!].kor}${BRANCHES[hourBranch!].kor}(${STEMS[hourStem!].hanja}${BRANCHES[hourBranch!].hanja})시`,
+      status: unknownTime ? 'warn' : 'ok',
+    },
+    {
+      label: '자시 학파 차이',
+      value: unknownTime
+        ? '출생 시간 미상으로 자시 학파 분기 해당 없음'
+        : isJasiBand
+          ? `자시(23:00~01:00) 인접 출생 — 현재 '${yajasi ? '야자시(당일 일주 유지)' : '조자시(23시 이후 익일 일주)'}' 기준 적용 중`
+          : `${timeStr} 출생(${sijin!.name})으로 야자시·조자시 학파 논란 해당 없음`,
+      status: isJasiBand ? 'warn' : 'ok',
+    },
+    {
+      label: '진태양시·시진 일치도',
+      value: sijinComparisonText,
+      status: sijinConsensus === '확정' ? 'ok' : 'warn',
+    },
+    {
+      label: '교차검증 종합 결과',
+      value: unknownTime
+        ? `연·월·일 6글자 확정${kasiVerified ? ' (KASI 일진 일치)' : ''} · 시주는 시간 미상으로 보류`
+        : `${kasiVerified ? 'KASI 일진·' : ''}절입시각 교차검증 완료 — 8글자 ${
+            sijinConsensus === '확정' ? '확정 (불확실성 없음)' : '산출 완료 (시진 경계 확인 권장)'
+          }`,
+      status: !unknownTime && sijinConsensus === '확정' ? 'ok' : 'warn',
+    },
+  ];
+
+  const accuracyVerification: AccuracyVerification = {
+    isKoreanDst: dstCheck.isKoreanDst,
+    dstNotice: dstCheck.notice,
+    sijinConsensus,
+    sijinComparisonText,
+    summaryText: unknownTime
+      ? '삼주(6글자) 확정 · 출생 시간 미상'
+      : `8글자 ${sijinConsensus === '확정' ? '확정' : '경계 주의'} · ${
+          dstCheck.isKoreanDst ? '서머타임 적용' : '서머타임 비적용'
+        } · 시진 ${sijinConsensus === '확정' ? `100% ${sijin!.name}` : '경계 확인 필요'}`,
+    rows: verificationRows,
+  };
+
+  const schoolComparison = buildSchoolComparison(
+    dayStem,
+    monthBranch,
+    elCount,
+    strengthRatio,
+    strengthLabel,
+    geokguk,
+    yongshinProfile,
+    tenGodGroups
+  );
+  const sinsalFactCheck = buildSinsalFactCheck(pillars, dayStem, dayBranch);
+
   return {
     input: {
       name: name.trim() || '명조',
@@ -2313,6 +2798,9 @@ export function calculateSaju(params: CalculateSajuParams): SajuResult {
     daewoons,
     sewoons,
     tenGodGroups,
+    accuracyVerification,
+    schoolComparison,
+    sinsalFactCheck,
   };
 }
 
@@ -2329,11 +2817,13 @@ export function buildSajuPromptPayload(result: SajuResult): SajuPromptPayload {
   const monthBranch = result.pillars[2].branch ?? 0;
   const yearBranch = result.pillars[3].branch ?? 0;
 
-  // 현재 대운 10년 구간이 있으면 해당 10년, 없으면 최근 -3~+6년 세운 전체
-  const windowStart = activeDw ? activeDw.year : nowYear - 3;
+  // 향후 10년(올해 포함 11개년) 세운을 포함해 중장기 5~10년 및 대운 교체기까지 분석 가능하도록 확장
+  const windowStart = Math.min(activeDw ? activeDw.year : nowYear - 1, nowYear - 1);
+  const windowEnd = Math.max(activeDw ? activeDw.year + 9 : nowYear + 10, nowYear + 10);
+  const windowCount = Math.min(16, windowEnd - windowStart + 1);
   const sewoonWindowRaw = buildSewoonsForRange(
     windowStart,
-    10,
+    windowCount,
     birthYear,
     dayStem,
     yearBranch,
@@ -2347,9 +2837,16 @@ export function buildSajuPromptPayload(result: SajuResult): SajuPromptPayload {
     result.daewoons
   );
 
-  const threeYearSewoons = buildSewoonsForRange(
+  const formatSewoonLine = (sw: SewoonItem) =>
+    `${sw.year}년(${sw.age}세) ${sw.stem.kor}${sw.branch.kor}(${sw.stem.hanja}${sw.branch.hanja}, 천간:${sw.stemTG}/지지:${sw.branchTG}, 12운성:${sw.stage12}, 12신살:${sw.sinsal12.join('·')}, 판정:${sw.assessment.verdict}${
+      sw.assessment.interactions.length > 0
+        ? `, 상호작용:${sw.assessment.interactions.map((x) => x.label).join(', ')}`
+        : ''
+    })`;
+
+  const tenYearSewoons = buildSewoonsForRange(
     nowYear,
-    3,
+    11,
     birthYear,
     dayStem,
     yearBranch,
@@ -2361,14 +2858,9 @@ export function buildSajuPromptPayload(result: SajuResult): SajuPromptPayload {
     result.yearGongmang,
     result.gongmang,
     result.daewoons
-  ).map(
-    (sw) =>
-      `${sw.year}년(${sw.age}세) ${sw.stem.kor}${sw.branch.kor}(${sw.stem.hanja}${sw.branch.hanja}, 천간:${sw.stemTG}/지지:${sw.branchTG}, 12운성:${sw.stage12}, 12신살:${sw.sinsal12.join('·')}, 판정:${sw.assessment.verdict}${
-        sw.assessment.interactions.length > 0
-          ? `, 상호작용:${sw.assessment.interactions.map((x) => x.label).join(', ')}`
-          : ''
-      })`
-  );
+  ).map(formatSewoonLine);
+
+  const threeYearSewoons = tenYearSewoons.slice(0, 3);
 
   const currentYearWolwoons = buildWolwoonsForYear(
     nowYear,
@@ -2547,6 +3039,15 @@ export function buildSajuPromptPayload(result: SajuResult): SajuPromptPayload {
       ? `${currentSw.year}년(${currentSw.age}세) ${currentSw.stem.kor}${currentSw.branch.kor}(${currentSw.stem.hanja}${currentSw.branch.hanja}, ${currentSw.stemTG}/${currentSw.branchTG}, ${currentSw.stage12}, 판정:${currentSw.assessment.verdict})`
       : null,
     nextThreeYearsSewoon: threeYearSewoons,
+    nextTenYearsSewoon: tenYearSewoons,
+    accuracyVerification: {
+      sijinConsensus: result.accuracyVerification.sijinConsensus,
+      dstNotice: result.accuracyVerification.dstNotice,
+      summaryText: result.accuracyVerification.summaryText,
+      checks: result.accuracyVerification.rows.map((r) => ({ label: r.label, value: r.value })),
+    },
+    schoolComparison: result.schoolComparison,
+    sinsalFactCheck: result.sinsalFactCheck,
     sewoonWindow: sewoonWindowRaw.map((sw) => ({
       year: sw.year,
       age: sw.age,

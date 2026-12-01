@@ -48,6 +48,16 @@ const AI_TOPICS = [
     summary: '일간·월령·격국·용희기구·핵심 테마',
   },
   {
+    id: '성격 팩트폭격 · ROAST 10/10',
+    label: '성격 팩트폭격 · ROAST',
+    summary: '성격 7대 해부·골치 아픈 TOP 5·최종 ROAST',
+  },
+  {
+    id: '상반된 학설 비교 · 신살 팩트체크',
+    label: '학설 비교 · 신살 팩트체크',
+    summary: '정통 vs 현대 실전 vs 인터넷 속설 3자 비교',
+  },
+  {
     id: '직업·이직·사업',
     label: '직업·이직·사업',
     summary: '조직 vs 독립 적성·이직 및 사업 타이밍',
@@ -78,19 +88,25 @@ const AI_TOPICS = [
     summary: '부모·형제 거리감·갈등 구조·천을귀인',
   },
   {
-    id: '대운·세운·향후 3년 전략',
-    label: '대운·세운·향후 3년 전략',
-    summary: '현재 대운·올해 월운·3년 연도별 로드맵',
+    id: '대운·세운·향후 5~10년 전략',
+    label: '대운·세운·5~10년 전략',
+    summary: '현재 대운·올해 월운·5~10년·대운 교체기',
   },
 ] as const;
 
 type AiTopicId = (typeof AI_TOPICS)[number]['id'];
 
+function getToneLabel(tone: AiTone): string {
+  if (tone === 'roast') return '매운맛 ROAST 10/10';
+  if (tone === 'coaching') return '부드러운 코칭';
+  return '냉정·현실적 상담';
+}
+
 const SAMPLE_CONCERNS = [
   '올해 이직과 현재 직장 유지, 혹은 독립·부업 중 어떤 선택이 더 유리할까요?',
   '내 사주에서 돈이 새는 가장 큰 원인과 앞으로 부동산·자산 매수 적기는 언제인가요?',
   '결혼이나 진지한 인연이 열리는 핵심 연도와 절대 피해야 할 이성 성향은 무엇인가요?',
-  '지금 대운과 향후 3년 사이 가장 조심해야 할 건강·계약·인간관계 함정은 무엇인가요?',
+  '지금 대운과 향후 5~10년 사이 가장 조심해야 할 건강·계약·인간관계 함정은 무엇인가요?',
 ];
 
 const CAREER_GUIDE: Record<'비겁' | '식상' | '재성' | '관성' | '인성', string> = {
@@ -135,62 +151,116 @@ async function streamGeminiReading(
   signal: AbortSignal,
   callbacks: StreamCallbacks
 ): Promise<void> {
-  const response = await fetch('/api/gemini-reading', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  });
+  const internalController = new AbortController();
+  let timedOut = false;
 
-  if (!response.ok) {
-    const errBody = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errBody.error || `AI 풀이 요청 실패 (${response.status})`);
+  const forwardAbort = () => internalController.abort();
+  if (signal.aborted) {
+    internalController.abort();
+  } else {
+    signal.addEventListener('abort', forwardAbort, { once: true });
   }
 
-  const reader = response.body?.getReader();
-  if (!reader) {
-    throw new Error('스트림 응답을 읽을 수 없습니다.');
-  }
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  const resetIdleTimer = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      timedOut = true;
+      internalController.abort();
+    }, 65_000);
+  };
 
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
+  resetIdleTimer();
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const events = buffer.split('\n\n');
-    buffer = events.pop() || '';
+  try {
+    const response = await fetch('/api/gemini-reading', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: internalController.signal,
+    });
 
-    for (const event of events) {
-      const line = event.trim();
-      if (!line.startsWith('data:')) continue;
-      const jsonStr = line.slice(5).trim();
-      if (!jsonStr) continue;
-      const parsed = JSON.parse(jsonStr) as {
-        status?: string;
-        text?: string;
-        done?: boolean;
-        modelUsed?: string;
-        fallbackUsed?: boolean;
-        error?: string;
-      };
-      if (parsed.error) {
-        throw new Error(parsed.error);
+    if (!response.ok) {
+      const errBody = (await response.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errBody.error || `AI 풀이 요청 실패 (${response.status})`);
+    }
+
+    const reader = response.body?.getReader();
+    if (!reader) {
+      throw new Error('스트림 응답을 읽을 수 없습니다.');
+    }
+
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let receivedText = false;
+
+    const processEventBlock = (rawBlock: string) => {
+      const lines = rawBlock.split('\n');
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) continue;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr) continue;
+        const parsed = JSON.parse(jsonStr) as {
+          status?: string;
+          text?: string;
+          done?: boolean;
+          modelUsed?: string;
+          fallbackUsed?: boolean;
+          error?: string;
+        };
+        if (parsed.error) {
+          throw new Error(parsed.error);
+        }
+        if (parsed.status) {
+          callbacks.onStatus?.(parsed.status);
+        }
+        if (parsed.text) {
+          receivedText = true;
+          callbacks.onChunk(parsed.text);
+        }
+        if (parsed.done) {
+          callbacks.onDone?.({
+            modelUsed: parsed.modelUsed,
+            fallbackUsed: parsed.fallbackUsed,
+          });
+        }
       }
-      if (parsed.status) {
-        callbacks.onStatus?.(parsed.status);
-      }
-      if (parsed.text) {
-        callbacks.onChunk(parsed.text);
-      }
-      if (parsed.done) {
-        callbacks.onDone?.({
-          modelUsed: parsed.modelUsed,
-          fallbackUsed: parsed.fallbackUsed,
-        });
+    };
+
+    while (true) {
+      resetIdleTimer();
+      const { done, value } = await reader.read();
+      if (done) break;
+      resetIdleTimer();
+      buffer += decoder.decode(value, { stream: true });
+      const events = buffer.split('\n\n');
+      buffer = events.pop() || '';
+
+      for (const event of events) {
+        processEventBlock(event);
       }
     }
+
+    if (buffer.trim()) {
+      processEventBlock(buffer);
+    }
+
+    if (!receivedText && !signal.aborted) {
+      throw new Error(
+        'AI 풀이 응답이 비어 종료되었습니다. 아래 [다시 시도] 버튼을 눌러 다시 요청해 주세요.'
+      );
+    }
+  } catch (err) {
+    if (timedOut) {
+      throw new Error(
+        '서버 응답이 65초 이상 지연되어 연결을 종료했습니다. 잠시 후 [다시 시도] 버튼을 눌러 주세요.'
+      );
+    }
+    throw err;
+  } finally {
+    if (idleTimer) clearTimeout(idleTimer);
+    signal.removeEventListener('abort', forwardAbort);
   }
 }
 
@@ -322,7 +392,7 @@ export function ComprehensiveReportSection({
     }
 
     const sharpStars = data.sinsal.filter((s) =>
-      ['백호대살', '양인살', '괴강살', '현침살'].includes(s.name)
+      ['백호살', '양인살', '괴강살', '현침살'].some((prefix) => s.name.startsWith(prefix))
     );
     if (sharpStars.length > 0) {
       items.push({
@@ -577,6 +647,23 @@ export function ComprehensiveReportSection({
     }
   };
 
+  const handleStopTopic = () => {
+    topicAbortRef.current?.abort();
+    topicAbortRef.current = null;
+    setStreamingTopicKey(null);
+    setTopicStatus(null);
+  };
+
+  const handleStopConcern = (entryId: string) => {
+    concernAbortRef.current?.abort();
+    concernAbortRef.current = null;
+    setConcernHistory((prev) =>
+      prev.map((item) =>
+        item.id === entryId ? { ...item, isStreaming: false, statusText: null } : item
+      )
+    );
+  };
+
   const handleConcernSubmit = (e: FormEvent) => {
     e.preventDefault();
     void runConcernAnalysis(customQuestion);
@@ -601,7 +688,7 @@ export function ComprehensiveReportSection({
       payloadJson.basic.lunarInfo ? `- 음력(KASI): ${payloadJson.basic.lunarInfo}` : '',
       `- 확정 사주 8글자: ${payloadJson.basic.canonicalGanji}`,
       `- 격국: ${data.geokguk.name}(${data.geokguk.hanja}) · 강약: ${data.strengthLabel}`,
-      `- 상담 어조: ${aiTone === 'realistic' ? '냉정·현실적 상담' : '부드러운 코칭'}`,
+      `- 상담 어조: ${getToneLabel(aiTone)}`,
       '',
       '---',
       '',
@@ -1074,12 +1161,12 @@ export function ComprehensiveReportSection({
               사주 원국 기반 1:1 맞춤 풀이 · 12단계 종합 감명서
             </h2>
             <p className="mt-1 text-xs text-ink-muted">
-              격국·용희기구·실시간 대운/세운/월운 합충 JSON을 기반으로 12단계 전체 감명서, 8대 주제별 상세 풀이, 1:1 고민 상담을 제공합니다.
+              격국·용희기구·정확도 교차검증·신살 팩트체크·실시간 대운/세운/월운 JSON을 기반으로 12단계 감명서, 10대 주제별 풀이(ROAST·학설 비교 포함), 1:1 고민 상담을 제공합니다.
             </p>
           </div>
 
           <div className="no-print flex flex-wrap items-center gap-2.5">
-            {/* 상담 어조 전환 토글 */}
+            {/* 상담 어조 3단 전환 토글 */}
             <div
               role="group"
               aria-label="AI 상담 어조 선택"
@@ -1106,6 +1193,17 @@ export function ComprehensiveReportSection({
                 }`}
               >
                 부드러운 코칭
+              </button>
+              <button
+                type="button"
+                onClick={() => setAiTone('roast')}
+                className={`rounded-md px-2.5 py-1 font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  aiTone === 'roast'
+                    ? 'bg-ink text-hanji-surface'
+                    : 'text-fire-fg/80 hover:text-fire-fg'
+                }`}
+              >
+                매운맛 ROAST 10/10
               </button>
             </div>
 
@@ -1199,9 +1297,7 @@ export function ComprehensiveReportSection({
                     {data.input.name}님 12단계 종합 감명서
                   </strong>
                   <span aria-hidden="true">·</span>
-                  <span>
-                    {aiTone === 'realistic' ? '냉정·현실적 상담 톤' : '부드러운 코칭 톤'}
-                  </span>
+                  <span>{getToneLabel(aiTone)} 톤</span>
                   {full12FallbackMap[aiTone] && !isFull12Streaming && (
                     <>
                       <span aria-hidden="true">·</span>
@@ -1274,11 +1370,11 @@ export function ComprehensiveReportSection({
           )}
         </div>
 
-        {/* B) 클릭 즉시 상세 AI 풀이를 보여주는 8대 전문 영역 */}
+        {/* B) 클릭 즉시 상세 AI 풀이를 보여주는 10대 전문 영역 */}
         <div className="mt-6">
           <div className="no-print flex flex-wrap items-center justify-between gap-2 mb-2.5">
             <span className="text-xs font-semibold text-ink-muted">
-              8대 주제별 AI 상세 풀이 (항목 클릭 시 즉시 심층 분석)
+              10대 주제별 AI 상세 풀이 (항목 클릭 시 즉시 심층 분석)
             </span>
             {activeTopicText && !isTopicStreaming && (
               <button
@@ -1292,7 +1388,7 @@ export function ComprehensiveReportSection({
             )}
           </div>
 
-          <div className="no-print grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="no-print grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
             {AI_TOPICS.map((topic) => {
               const cacheKey = `${topic.id}::${aiTone}`;
               const isSelected = activeAiTopic === topic.id;
@@ -1304,23 +1400,23 @@ export function ComprehensiveReportSection({
                   key={topic.id}
                   type="button"
                   onClick={() => void runTopicAnalysis(topic.id, false)}
-                  className={`flex flex-col items-start rounded-lg border px-3.5 py-3 text-left transition-colors cursor-pointer ${
+                  className={`flex flex-col items-start rounded-lg border px-3 py-3 text-left transition-colors cursor-pointer ${
                     isSelected
                       ? 'border-bronze bg-hanji-highlight text-ink'
                       : 'border-hanji-border bg-hanji/60 text-ink-muted hover:border-bronze/60 hover:text-ink'
                   }`}
                 >
-                  <div className="flex w-full items-center justify-between gap-1.5">
-                    <span className="text-xs font-bold text-ink whitespace-nowrap">
+                  <div className="flex w-full items-start justify-between gap-1.5">
+                    <span className="text-xs font-bold leading-snug text-ink">
                       {topic.label}
                     </span>
                     {isLoadingThis ? (
                       <RefreshCw
-                        className="h-3.5 w-3.5 shrink-0 animate-spin text-bronze"
+                        className="h-3.5 w-3.5 mt-0.5 shrink-0 animate-spin text-bronze"
                         aria-hidden="true"
                       />
                     ) : isLoaded ? (
-                      <Check className="h-3.5 w-3.5 shrink-0 text-wood-fg" aria-hidden="true" />
+                      <Check className="h-3.5 w-3.5 mt-0.5 shrink-0 text-wood-fg" aria-hidden="true" />
                     ) : null}
                   </div>
                   <span className="mt-1 text-[11px] leading-snug text-ink-muted">
@@ -1357,8 +1453,7 @@ export function ComprehensiveReportSection({
                     <strong className="font-serif text-sm text-ink">{activeAiTopic}</strong>
                     <span aria-hidden="true">·</span>
                     <span>
-                      {data.input.name}님 원국 ·{' '}
-                      {aiTone === 'realistic' ? '냉정·현실적 상담' : '부드러운 코칭'}
+                      {data.input.name}님 원국 · {getToneLabel(aiTone)}
                       {topicFallbackMap[activeTopicCacheKey] && !isTopicStreaming
                         ? ' · 보조 모델 자동 전환 완료'
                         : ''}
@@ -1368,7 +1463,16 @@ export function ComprehensiveReportSection({
                     </span>
                   </div>
 
-                  {!isTopicStreaming && activeTopicText && (
+                  {isTopicStreaming ? (
+                    <button
+                      type="button"
+                      onClick={handleStopTopic}
+                      className="no-print inline-flex items-center gap-1.5 rounded-md border border-hanji-border bg-hanji-surface px-2.5 py-1 text-xs font-semibold text-ink transition-colors hover:border-fire-bd hover:text-fire-fg whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                      생성 중단
+                    </button>
+                  ) : activeTopicText ? (
                     <div className="no-print flex items-center gap-3 text-xs font-semibold">
                       <button
                         type="button"
@@ -1400,7 +1504,7 @@ export function ComprehensiveReportSection({
                         .md 저장
                       </button>
                     </div>
-                  )}
+                  ) : null}
                 </div>
 
                 {activeTopicText ? (
@@ -1427,9 +1531,8 @@ export function ComprehensiveReportSection({
                     {activeAiTopic} 상세 풀이를 확인해 보세요
                   </p>
                   <p className="mt-1 text-xs text-ink-muted">
-                    위 8개 전문 영역 중 원하는 항목을 클릭하면 {data.input.name}님의 정밀 원국
-                    JSON과 실시간 운세 상호작용을 기반으로{' '}
-                    {aiTone === 'realistic' ? '냉정·현실적' : '부드러운 코칭'} 어조의 심층 풀이가
+                    위 10개 전문 영역 중 원하는 항목을 클릭하면 {data.input.name}님의 정밀 원국
+                    JSON과 실시간 운세 상호작용을 기반으로 {getToneLabel(aiTone)} 어조의 심층 풀이가
                     생성됩니다.
                   </p>
                 </div>
@@ -1518,12 +1621,21 @@ export function ComprehensiveReportSection({
                       <span className="mr-1.5 font-serif text-bronze-dark">Q.</span>
                       {item.question}
                       <span className="ml-2 text-[11px] font-normal text-ink-muted">
-                        ({item.tone === 'realistic' ? '냉정·현실적 상담' : '부드러운 코칭'}
+                        ({getToneLabel(item.tone)}
                         {item.fallbackUsed && !item.isStreaming ? ' · 보조 모델 전환' : ''})
                       </span>
                     </div>
 
-                    {!item.isStreaming && item.answer && (
+                    {item.isStreaming ? (
+                      <button
+                        type="button"
+                        onClick={() => handleStopConcern(item.id)}
+                        className="no-print inline-flex items-center gap-1.5 rounded-md border border-hanji-border bg-hanji-surface px-2.5 py-1 text-xs font-semibold text-ink transition-colors hover:border-fire-bd hover:text-fire-fg whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                        생성 중단
+                      </button>
+                    ) : item.answer ? (
                       <button
                         type="button"
                         onClick={() => void handleCopyText(item.id, item.answer)}
@@ -1541,7 +1653,7 @@ export function ComprehensiveReportSection({
                           </>
                         )}
                       </button>
-                    )}
+                    ) : null}
                   </div>
 
                   {item.error ? (

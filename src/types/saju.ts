@@ -5,7 +5,7 @@ export type CycleDirection = 'ltr' | 'rtl';
 export type PillarOrder = 'ymdh' | 'hdmy';
 export type TimeCorrectionMode = 'korea_std' | 'true_solar' | 'none';
 export type SinsalScope = 'ym_day' | 'y_day';
-export type AiTone = 'realistic' | 'coaching';
+export type AiTone = 'realistic' | 'coaching' | 'roast';
 
 export interface SijinInfo {
   branchIdx: number;
@@ -174,6 +174,44 @@ export interface StructureDiagnostic {
   detail: string;
 }
 
+export interface AccuracyVerificationRow {
+  label: string;
+  value: string;
+  status: 'ok' | 'warn' | 'info';
+}
+
+export interface AccuracyVerification {
+  isKoreanDst: boolean;
+  dstNotice: string;
+  sijinConsensus: '확정' | '경계주의' | '미상';
+  sijinComparisonText: string;
+  summaryText: string;
+  rows: AccuracyVerificationRow[];
+}
+
+export interface SchoolComparisonItem {
+  topic: string;
+  classical: string;
+  modern: string;
+  internetMyth: string;
+  verdict: string;
+}
+
+export interface SinsalFactCheck {
+  confirmedItems: Array<{
+    name: string;
+    pillars: string[];
+    note: string;
+  }>;
+  dayPillarCheck: {
+    ilju: string;
+    isBaekho: boolean;
+    isGoegang: boolean;
+    isHongyeom: boolean;
+    factCheckNote: string;
+  };
+}
+
 export interface TransitInteraction {
   category: string;
   label: string;
@@ -304,6 +342,9 @@ export interface SajuResult {
   daewoons: DaewoonItem[];
   sewoons: SewoonItem[];
   tenGodGroups: Record<'비겁' | '식상' | '재성' | '관성' | '인성', number>;
+  accuracyVerification: AccuracyVerification;
+  schoolComparison: SchoolComparisonItem[];
+  sinsalFactCheck: SinsalFactCheck;
 }
 
 export interface SajuPromptPayload {
@@ -386,6 +427,15 @@ export interface SajuPromptPayload {
   };
   currentYearSewoon: string | null;
   nextThreeYearsSewoon: string[];
+  nextTenYearsSewoon: string[];
+  accuracyVerification: {
+    sijinConsensus: string;
+    dstNotice: string;
+    summaryText: string;
+    checks: Array<{ label: string; value: string }>;
+  };
+  schoolComparison: SchoolComparisonItem[];
+  sinsalFactCheck: SinsalFactCheck;
   sewoonWindow: Array<{
     year: number;
     age: number;
